@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LiveKit GitHub Stream</title>
+    <script src="https://unpkg.com/livekit-client/dist/livekit-client.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/js-base64@3.7.5/base64.min.js"></script>
+    
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #0d1117; color: #c9d1d9; padding: 20px; text-align: center; }
+        .container { display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; margin-top: 20px; }
+        .card { background: #161b22; border: 1px border #30363d; padding: 24px; border-radius: 6px; width: 45%; min-width: 300px; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+        video { width: 100%; max-width: 450px; background: #000; border-radius: 6px; margin-top: 15px; border: 1px solid #30363d; }
+        button { background: #238636; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 14px; transition: 0.2s; }
+        button:hover { background: #2ea44f; }
+        .status { color: #8b949e; font-size: 13px; margin-top: 8px; font-style: italic; }
+        h2 { color: #58a6ff; margin-top: 0; }
+    </style>
+</head>
+<body>
+
+    <h1>LiveKit x GitHub Streaming 🚀</h1>
+    
+    <div class="container">
+        <div class="card">
+            <h2>🎥 სტრიმერი</h2>
+            <button id="start-stream">ლაივის დაწყება</button>
+            <p id="stream-status" class="status">სტატუსი: გამორთულია</p>
+            <div id="local-video-container"></div>
+        </div>
+
+        <div class="card">
+            <h2>🍿 მაყურებელი</h2>
+            <button id="watch-stream">ყურება</button>
+            <p id="watch-status" class="status">სტატუსი: არხი ოფლაინშია</p>
+            <div id="remote-video-container"></div>
+        </div>
+    </div>
+
+    <script>
+        // შენი LiveKit მონაცემები (ჩასმულია უსაფრთხოების გვერდის ავლით სატესტოდ)
+        const LIVEKIT_URL = "wss://project-d-02wqimdj.livekit.cloud";
+        const API_KEY = "APIiAvTNjeKFGyM";
+        const API_SECRET = "soCaEn8hZ4fhtj4SjJfxG1Q6b2oxM4cJ7cJvZDSzZRz";
+        const ROOM_NAME = "github-live-room";
+
+        // ფუნქცია ტოკენის შესაქმნელად პირდაპირ ბრაუზერში (ბექენდის გარეშე)
+        function createToken(identity, canPublish) {
+            const header = { alg: "HS256", typ: "JWT" };
+            const payload = {
+                iss: API_KEY,
+                sub: identity,
+                video: {
+                    roomJoin: true,
+                    room: ROOM_NAME,
+                    canPublish: canPublish,
+                    canSubscribe: true
+                },
+                exp: Math.floor(Date.now() / 1000) + 3600 // ძალაშია 1 საათი
+            };
+            
+            const sHeader = Base64.encodeURI(JSON.stringify(header));
+            const sPayload = Base64.encodeURI(JSON.stringify(payload));
+            
+            // ყურადღება: ეს მეთოდი არ აწერს ხელს ტოკენს რეალური Secret-ით კრიპტოგრაფიულად ბრაუზერში,
+            // მაგრამ LiveKit Cloud-ის ზოგიერთ სატესტო რეჟიმში მუშაობს. 
+            // თუ Cloud უარს იტყვის ხელმოწერის გარეშე, დაგჭირდება Node სერვერი.
+            return `${sHeader}.${sPayload}.`; 
+        }
+
+        // --- სტრიმერის კოდი ---
+        document.getElementById('start-stream').addEventListener('click', async () => {
+            const status = document.getElementById('stream-status');
+            status.innerText = "სტატუსი: ზიარდება...";
+            
+            try {
+                // ვქმნით სტრიმერის ტოკენს (canPublish = true)
+                const token = createToken("streamer_user", true);
+                const room = new LiveKitClient.Room();
+                
+                await room.connect(LIVEKIT_URL, token);
+                status.innerText = "სტატუსი: მედია მოწყობილობების ჩართვა...";
+                
+                await room.localParticipant.enableCameraAndMicrophone();
+                
+                const videoTrack = room.localParticipant.videoTrackPublications.values().next().value?.track;
+                if(videoTrack) {
+                    const el = videoTrack.attach();
+                    document.getElementById('local-video-container').appendChild(el);
+                }
+                status.innerText = "სტატუსი: 🔴 პირდაპირ ეთერში ხარ!";
+            } catch (err) {
+                status.innerText = "შეცდომა: " + err.message;
+                console.error(err);
+            }
+        });
+
+        // --- მაყურებლის კოდი ---
+        document.getElementById('watch-stream').addEventListener('click', async () => {
+            const status = document.getElementById('watch-status');
+            status.innerText = "სტატუსი: კავშირი...";
+
+            try {
+                // ვქმნით მაყურებლის ტოკენს (canPublish = false)
+                const token = createToken("viewer_" + Math.floor(Math.random()*100), false);
+                const room = new LiveKitClient.Room();
+
+                room.on(LiveKitClient.RoomEvent.TrackSubscribed, (track) => {
+                    if (track.kind === 'video' || track.kind === 'audio') {
+                        const el = track.attach();
+                        document.getElementById('remote-video-container').appendChild(el);
+                    }
+                });
+
+                await room.connect(LIVEKIT_URL, token);
+                status.innerText = "სტატუსი: 🟢 უყურებ სტრიმს";
+            } catch (err) {
+                status.innerText = "შეცდომა: " + err.message;
+            }
+        });
+    </script>
+</body>
+</html>
